@@ -1,0 +1,28 @@
+{
+  "id": "revenue_per_customer",
+  "name": "고객당 매출",
+  "purpose": "그 달 월말 유지 고객 한 명에게 평균 얼마를 청구했는지",
+  "kind": "derived",
+  "unit": "원",
+  "inputs": { "a": "monthly_revenue", "b": "retained_customers" },
+  "formula": "a / b",
+  "elements": {
+    "numerator": "월 청구 합계 (monthly_revenue 정의서를 그대로 가져다 쓴다)",
+    "denominator": "월말 유지 고객 수 (retained_customers 정의서를 그대로 가져다 쓴다)",
+    "period": "월 단위 — 두 입력 정의서를 따른다",
+    "filter": "두 입력 정의서를 따른다 (둘 다 없음(전체))",
+    "exclusion": "두 입력 정의서를 따른다 (둘 다 없음)",
+    "min_sample": { "value": null, "reason": "두 입력 정의서를 따른다 (둘 다 합계 · 개수로 보고해 표본 기준을 두지 않는다)" }
+  },
+  "rejected": [
+    {
+      "name": "분모를 그 달에 청구가 있는 고객 수로 한 것",
+      "reason": "그 달 중에 해지한 고객도 청구가 있어 분모에 들어가므로, 다른 지표들이 쓰는 고객 수(월말 유지 고객)와 기준이 어긋난다"
+    },
+    {
+      "name": "분모를 가입 고객 전체 수로 한 것",
+      "reason": "이미 해지해 청구가 없는 고객까지 분모에 들어가 고객당 값이 낮게 나온다"
+    }
+  ],
+  "decision": null
+}

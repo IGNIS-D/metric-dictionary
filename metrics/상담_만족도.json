@@ -1,0 +1,31 @@
+{
+  "id": "support_csat",
+  "name": "상담 만족도",
+  "purpose": "월간 보고서에서, 상담을 받고 설문에 응답한 고객 가운데 만족한 고객이 얼마나 되는지",
+  "kind": "base",
+  "unit": "%",
+  "elements": {
+    "numerator": "그 달에 접수된 문의 중 설문에 응답했고 csat이 4점 이상인 문의 수",
+    "denominator": "그 달에 접수된 문의 중 설문에 응답한 문의 수",
+    "period": "월 단위. 기준 날짜는 문의 접수일(support_tickets.created_date)",
+    "filter": "없음",
+    "exclusion": "없음",
+    "min_sample": { "value": 300, "reason": "채널별로 나눠 볼 때 응답 몇십 건 차이로 비율이 흔들리지 않게" }
+  },
+  "sql": "WITH c AS (SELECT t.customer_id, BOOL_AND(s.csat >= 4) AS satisfied FROM support_tickets t JOIN csat_survey s ON s.ticket_id = t.ticket_id WHERE t.created_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' GROUP BY t.customer_id) SELECT COUNT(*) FILTER (WHERE satisfied) AS numerator, COUNT(*) AS denominator FROM c",
+  "sources": ["support_tickets.created_date", "support_tickets.customer_id", "support_tickets.ticket_id", "csat_survey.ticket_id", "csat_survey.csat"],
+  "rejected": [
+    {
+      "name": "분모를 그 달에 접수된 전체 문의로 한 것",
+      "sql": "WITH c AS (SELECT t.customer_id, BOOL_AND(s.csat >= 4) AS satisfied FROM support_tickets t LEFT JOIN csat_survey s ON s.ticket_id = t.ticket_id WHERE t.created_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' GROUP BY t.customer_id) SELECT COUNT(*) FILTER (WHERE satisfied) AS numerator, COUNT(*) AS denominator FROM c",
+      "reason": "설문에 응답하지 않은 문의까지 분모에 들어가, 응답하지 않은 것이 불만족처럼 세어진다"
+    },
+    {
+      "name": "분자를 5점만으로 한 것",
+      "sql": "WITH c AS (SELECT t.customer_id, BOOL_AND(s.csat = 5) AS satisfied FROM support_tickets t JOIN csat_survey s ON s.ticket_id = t.ticket_id WHERE t.created_date BETWEEN DATE '{month_start}' AND DATE '{month_end}' GROUP BY t.customer_id) SELECT COUNT(*) FILTER (WHERE satisfied) AS numerator, COUNT(*) AS denominator FROM c",
+      "reason": "만족으로 보는 점수 가운데 가장 높은 점수만 세서, 만족한 고객의 일부만 잡힌다"
+    }
+  ],
+  "unanswerable": "설문에 응답하지 않은 고객의 만족도",
+  "decision": null
+}

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>상담 만족도 ERD</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1f2328;
+    --muted: #59636e;
+    --line: #d1d9e0;
+    --card: #f6f8fa;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0d1117;
+      --fg: #e6edf3;
+      --muted: #9198a1;
+      --line: #3d444d;
+      --card: #151b23;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #9198a1;
+    --line: #3d444d;
+    --card: #151b23;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
+    line-height: 1.6;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.15rem; margin: 40px 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .diagram {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 16px;
+    overflow-x: auto;
+    text-align: center;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  td code, li code { font-size: 0.9em; }
+  .num { text-align: right; white-space: nowrap; }
+  ul { padding-left: 20px; }
+  .note { color: var(--muted); font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>상담 만족도 ERD</h1>
+  <p class="sub">csat_survey · support_tickets · agents · customers — 키와 만족도 계산에 쓰는 컬럼만 표시</p>
+
+  <div class="diagram">
+    <pre class="mermaid">
+erDiagram
+  support_tickets ||--o| csat_survey : "ticket_id"
+  customers ||--o{ csat_survey : "customer_id"
+  customers ||--o{ support_tickets : "customer_id"
+  agents ||--|{ support_tickets : "agent_id"
+
+  csat_survey {
+    VARCHAR survey_id PK
+    VARCHAR ticket_id FK
+    VARCHAR customer_id FK
+    DATE survey_date "집계 기간"
+    INTEGER csat "만족도 1~5점"
+  }
+  support_tickets {
+    VARCHAR ticket_id PK
+    VARCHAR customer_id FK
+    VARCHAR agent_id FK
+  }
+  agents {
+    VARCHAR agent_id PK
+  }
+  customers {
+    VARCHAR customer_id PK
+  }
+    </pre>
+  </div>
+
+  <h2>테이블마다 한 행이 뜻하는 것</h2>
+  <table>
+    <thead>
+      <tr><th>테이블</th><th>한 행 =</th><th class="num">행 수</th><th>설명</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>csat_survey</code></td>
+        <td>설문 1건</td>
+        <td class="num">9,687</td>
+        <td>상담이 끝난 뒤 고객이 남긴 만족도 응답 한 건. 문의 한 건에 설문은 많아야 하나입니다.</td>
+      </tr>
+      <tr>
+        <td><code>support_tickets</code></td>
+        <td>문의 1건</td>
+        <td class="num">32,789</td>
+        <td>고객이 접수한 상담 문의 한 건. 문의마다 담당 상담원이 한 명입니다. 설문이 붙은 문의는 그중 일부입니다.</td>
+      </tr>
+      <tr>
+        <td><code>agents</code></td>
+        <td>상담원 1명</td>
+        <td class="num">120</td>
+        <td>상담원 한 명. 120명 모두 맡은 문의가 한 건 이상 있습니다.</td>
+      </tr>
+      <tr>
+        <td><code>customers</code></td>
+        <td>고객 1명</td>
+        <td class="num">50,000</td>
+        <td>가입 고객 한 명. 문의를 한 적이 없는 고객도 들어 있습니다.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>선을 그은 근거</h2>
+  <ul>
+    <li><code>csat_survey.ticket_id → support_tickets.ticket_id</code>: 설문 9,687건 모두 이어지는 문의가 있고, 설문 쪽 ticket_id에 중복이 없습니다(문의 1건 : 설문 0~1건).</li>
+    <li><code>csat_survey.customer_id → customers.customer_id</code>: 설문 9,687건 모두 이어지는 고객이 있습니다. 이 값은 같은 문의의 <code>support_tickets.customer_id</code>와 9,687건 모두 같아서, 문의를 거쳐 고객으로 가는 길과 같은 고객을 가리킵니다.</li>
+    <li><code>support_tickets.customer_id → customers.customer_id</code>: 문의 32,789건 모두 이어지는 고객이 있습니다.</li>
+    <li><code>support_tickets.agent_id → agents.agent_id</code>: 문의 32,789건 모두 이어지는 상담원이 있고, 상담원 120명 모두 문의에 등장합니다.</li>
+  </ul>
+  <p class="note">조회 기준일 2026-11-26. 그림은 jsDelivr에서 Mermaid를 불러와 그리므로 인터넷 연결이 필요합니다.</p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+<script>
+  (function () {
+    var forced = document.documentElement.getAttribute('data-theme');
+    var dark = forced ? forced === 'dark'
+      : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    mermaid.initialize({ startOnLoad: true, theme: dark ? 'dark' : 'default', securityLevel: 'strict' });
+  })();
+</script>
+</body>
+</html>
