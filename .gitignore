@@ -4,3 +4,8 @@ __pycache__/
 *.pyc
 .env
 .env.*
+
+# 공개 저장소에서 뺀 것: Claude Code 설정 (이 폴더에만 둔다)
+.claude/
+tools/
+.mcp.json
