@@ -12,13 +12,17 @@
  *   inputs · formula   derived 일 때: 다른 지표의 id 와 계산식 (예: a / b)
  *
  * DuckDB-WASM 이 브라우저 안에서 parquet 을 읽는다. 실행하는 SQL은 전부 «읽기 전용» 검사를 거친다.
+ *
+ * 대시보드 탭: 어느 지표를 어느 칸에 둘지는 dashboard.json 에 지표 id 로만 적는다.
+ * 대시보드는 SQL을 돌리지 않는다. 지표 카드가 계산해 둔 값(S.series)을 그대로 읽는다.
  */
 import * as duckdb from "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.32.0/+esm";
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const MONTHS = Array.from({ length: 12 }, (_, i) => `2025-${String(i + 1).padStart(2, "0")}`);
-const S = { db: null, conn: null, loaded: new Set(), schema: null, metrics: [], byId: {}, series: {}, month: "2025-12" };
+const S = { db: null, conn: null, loaded: new Set(), schema: null, metrics: [], byId: {}, series: {}, month: "2025-12",
+  dash: null, dashError: null, failed: false };
 
 // ── 엔진 ─────────────────────────────────────────────
 async function startEngine() {
@@ -146,6 +150,7 @@ async function seriesOf(id, stack = []) {
   S.series[id] = res;
   if (m.loadError || problems(m).some(p => /SQL이 없다|계산식|사전에 없다/.test(p))) {
     res.error = "정의서가 완성되지 않아 계산하지 않았습니다.";
+    res.done = true;
     return res;
   }
   try {
@@ -173,6 +178,7 @@ async function seriesOf(id, stack = []) {
   } catch (err) {
     res.error = err.message;
   }
+  res.done = true; // 대시보드가 «계산 중»과 «다 됨»을 가르는 표시
   return res;
 }
 
@@ -218,6 +224,12 @@ function chart(m, s) {
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="월별 값 — 채택한 정의와 버린 정의">${grid}${xs}<line class="cur" x1="${x(cur)}" x2="${x(cur)}" y1="${T}" y2="${H - B}"/>${paths}</svg><div class="legend">${legend}</div>`;
 }
 
+// 지표 카드와 대시보드가 같이 쓰는 정의서 상태 표시
+function statusPill(m, s) {
+  const n = problems(m).length;
+  return s?.error ? `<span class="pill warn">계산 오류</span>` : n ? `<span class="pill warn">정의 미완성 ${n}</span>` : `<span class="pill ok">정의서 완성</span>`;
+}
+
 function cardHtml(m) {
   const s = S.series[m.id];
   const probs = problems(m);
@@ -226,7 +238,7 @@ function cardHtml(m) {
   if (s?.error) value = `<span class="v none">계산 못 함</span>`;
   else if (cur?.hidden) value = `<span class="v none">표시 안 함</span><span class="sub">분모 ${cur.den?.toLocaleString("ko-KR")} — 최소 표본 ${m.elements.min_sample.value.toLocaleString("ko-KR")} 미만</span>`;
   else value = `<span class="v">${fmt(cur?.value, m)}<small>${esc(unitOf(m))}</small></span>${cur?.den != null ? `<span class="sub">${cur.num.toLocaleString("ko-KR")} ÷ ${cur.den.toLocaleString("ko-KR")}</span>` : ""}`;
-  const pill = s?.error ? `<span class="pill warn">계산 오류</span>` : probs.length ? `<span class="pill warn">정의 미완성 ${probs.length}</span>` : `<span class="pill ok">정의서 완성</span>`;
+  const pill = statusPill(m, s);
 
   const e = m.elements || {};
   const rows = [
@@ -312,20 +324,234 @@ function renderLineage() {
   $("#lineage").innerHTML = `<div class="scroll"><svg class="lin" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="테이블에서 지표로 가는 계보">${edges}${nodes.join("")}</svg></div>`;
 }
 
+// ── 대시보드 ─────────────────────────────────────────
+// dashboard.json = { "top": [지표 id…], "trend": [지표 id…] }. 이름도 계산도 여기 없다 — 정의서와 S.series 에서 온다.
+const SLOTS = ["top", "trend"];
+
+async function loadDashboard() {
+  try {
+    const r = await fetch("dashboard.json", { cache: "no-store" });
+    if (!r.ok) throw new Error(`dashboard.json을 받지 못했다 (HTTP ${r.status})`);
+    let j;
+    try { j = await r.json(); } catch (err) { throw new Error(`dashboard.json이 JSON 형식이 아니다: ${err.message}`); }
+    for (const k of SLOTS) {
+      if (!Array.isArray(j?.[k]) || j[k].some(x => typeof x !== "string")) throw new Error(`dashboard.json의 «${k}»는 지표 id 목록(문자열 배열)이어야 한다`);
+    }
+    S.dash = j;
+  } catch (err) {
+    S.dashError = err.message;
+  }
+}
+
+// 1억이 넘는 지표(청구 합계 등)는 «14.37억»처럼 줄여 쓰고, 전체 숫자는 아래 줄에 둔다
+const isBig = m => MONTHS.some(mo => Math.abs(S.series[m.id]?.months[mo]?.value ?? 0) >= 1e8);
+function compactKo(v) {
+  const a = Math.abs(v);
+  if (a >= 1e8) return (a / 1e8).toLocaleString("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "억";
+  if (a >= 1e4) return Math.round(a / 1e4).toLocaleString("ko-KR") + "만";
+  return Math.round(a).toLocaleString("ko-KR");
+}
+const shown = (v, m) => v == null ? "—" : isBig(m) ? (v < 0 ? "−" : "") + compactKo(v) : fmt(v, m);
+const withUnit = (v, m) => v == null ? "—" : `${shown(v, m)}${unitOf(m)}`;
+
+function deltaText(m, s) {
+  const i = MONTHS.indexOf(S.month);
+  if (i <= 0) return "전월 값 없음";
+  const cur = s.months[S.month]?.value, prev = s.months[MONTHS[i - 1]]?.value;
+  if (cur == null || prev == null) return "전월 대비 —";
+  const d = cur - prev;
+  const mag = isBig(m) ? compactKo(d) : fmt(Math.abs(d), m);
+  if (/^0([.,]0+)?$/.test(mag)) return "전월과 같음";
+  return `전월 대비 ${d > 0 ? "+" : "−"}${mag}${unitOf(m) === "%" ? "%p" : unitOf(m)}`;
+}
+
+// 파생 지표는 계산식을 입력 지표 이름으로 풀어 쓴다 (예: a / b → 월 청구 합계 ÷ 월말 유지 고객 수)
+const formulaText = m => String(m.formula || "")
+  .replace(/[a-z_][a-z0-9_]*/gi, k => S.byId[m.inputs?.[k]]?.name ?? k)
+  .replace(/\s*\/\s*/g, " ÷ ").replace(/\s*\*\s*/g, " × ");
+
+function figureOf(m, s) {
+  if (!s?.done) return { value: `<span class="tv none">${S.failed ? "계산 못 함" : "계산 중…"}</span>` };
+  if (s.error) return { value: `<span class="tv none">계산 못 함</span>`, sub: s.error };
+  const cur = s.months[S.month];
+  if (cur?.hidden) return { value: `<span class="tv none">표시 안 함</span>`,
+    sub: `분모 ${cur.den.toLocaleString("ko-KR")} — 최소 표본 ${m.elements.min_sample.value.toLocaleString("ko-KR")} 미만` };
+  const v = cur?.value;
+  const sub = cur?.den != null ? `${cur.num.toLocaleString("ko-KR")} ÷ ${cur.den.toLocaleString("ko-KR")}`
+    : m.kind === "derived" ? formulaText(m)
+    : isBig(m) && v != null ? `${fmt(v, m)}${unitOf(m)}` : "";
+  return { value: `<span class="tv">${esc(shown(v, m))}<small>${esc(unitOf(m))}</small></span>`, sub, delta: deltaText(m, s) };
+}
+
+const idButton = id => `<button type="button" class="mid" data-goto="${esc(id)}" title="지표 카드에서 이 정의서 열기">${esc(id)}</button>`;
+const missingHtml = (id, tag) => `<${tag} class="tile missing"><b>${esc(id)}</b>
+  <span class="ts">이 id의 정의서가 사전에 없습니다. <code>metrics/index.json</code>에 올라 있는지, <code>dashboard.json</code>의 철자가 맞는지 확인하세요.</span></${tag}>`;
+
+function tileHtml(id) {
+  const m = S.byId[id];
+  if (!m) return missingHtml(id, "article");
+  const s = S.series[id], f = figureOf(m, s);
+  return `<article class="tile">
+    <div class="head"><b>${esc(m.name)}</b>${statusPill(m, s)}</div>
+    ${idButton(id)}
+    ${f.value}
+    ${f.delta ? `<span class="td">${esc(f.delta)}</span>` : ""}
+    ${f.sub ? `<span class="ts">${esc(f.sub)}</span>` : ""}
+    ${s?.done && !s.error ? spark(s) : ""}
+  </article>`;
+}
+
+// 추이 차트 — 한 지표에 선 하나. 세로축은 값 범위에 맞춰 눈금을 둥글게 잡는다(0에서 시작하지 않음, 눈금에 값이 적혀 있다)
+const TW = 300, TH = 150, TL = 42, TR = 10, TT = 10, TB = 22;
+const tx = i => TL + (i / (MONTHS.length - 1)) * (TW - TL - TR);
+function niceScale(lo, hi) {
+  if (lo === hi) { const p = Math.abs(lo) * 0.05 || 1; lo -= p; hi += p; }
+  const raw = (hi - lo) / 3, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map(k => k * mag).find(x => x >= raw);
+  const dec = Math.max(0, Math.ceil(-Math.log10(step) - 1e-9));
+  const a = Math.floor(lo / step + 1e-9) * step, b = Math.ceil(hi / step - 1e-9) * step;
+  const ticks = [];
+  for (let v = a; v <= b + step / 2; v += step) ticks.push(Number(v.toFixed(dec + 2)));
+  return { lo: a, hi: b, ticks, dec };
+}
+const tickLabel = (v, sc, m) => isBig(m) ? (v < 0 ? "−" : "") + compactKo(v)
+  : v.toLocaleString("ko-KR", { minimumFractionDigits: sc.dec, maximumFractionDigits: sc.dec });
+
+function trendSvg(m, s) {
+  const vals = MONTHS.map(mo => s.months[mo]?.value ?? null);
+  const nums = vals.filter(v => v != null);
+  if (!nums.length) return `<p class="muted small">이 기간에 표시할 값이 없습니다.</p>`;
+  const sc = niceScale(Math.min(...nums), Math.max(...nums));
+  const y = v => TT + (1 - (v - sc.lo) / (sc.hi - sc.lo)) * (TH - TT - TB);
+  let d = "", pen = false;
+  vals.forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? "L" : "M"}${tx(i).toFixed(1)},${y(v).toFixed(1)} `; pen = true; });
+  const cur = MONTHS.indexOf(S.month), cv = vals[cur];
+  const grid = sc.ticks.map(v => `<line class="g" x1="${TL}" x2="${TW - TR}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="t" x="${TL - 6}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end">${esc(tickLabel(v, sc, m))}</text>`).join("");
+  const xs = MONTHS.map((mo, i) => `<text class="t${i === cur ? " now" : ""}" x="${tx(i).toFixed(1)}" y="${TH - 6}" text-anchor="middle">${Number(mo.slice(5))}</text>`).join("");
+  return `<svg class="tchart" viewBox="0 0 ${TW} ${TH}" data-lo="${sc.lo}" data-hi="${sc.hi}" aria-hidden="true">${grid}${xs}`
+    + `<line class="hair" x1="0" x2="0" y1="${TT}" y2="${TH - TB}" visibility="hidden"/>`
+    + `<path class="ln" d="${d.trim()}"/>`
+    + (cv == null ? "" : `<circle class="cur-dot" cx="${tx(cur).toFixed(1)}" cy="${y(cv).toFixed(1)}" r="4"/>`)
+    + `<circle class="hdot" cx="0" cy="0" r="4" visibility="hidden"/></svg>`;
+}
+
+function trendTable(m, s) {
+  const nd = hasDen(m);
+  const rows = MONTHS.map(mo => {
+    const c = s.months[mo];
+    const v = c?.hidden ? "표시 안 함" : withUnit(c?.value, m);
+    return `<tr${mo === S.month ? ' class="now"' : ""}><td>${mo}</td><td class="n">${esc(v)}</td>${nd ? `<td class="n">${c?.den != null ? `${c.num.toLocaleString("ko-KR")} ÷ ${c.den.toLocaleString("ko-KR")}` : "—"}</td>` : ""}</tr>`;
+  }).join("");
+  return `<details class="tbl"><summary>표로 보기</summary><div class="scroll"><table>
+    <thead><tr><th>월</th><th class="n">값</th>${nd ? '<th class="n">분자 ÷ 분모</th>' : ""}</tr></thead><tbody>${rows}</tbody></table></div></details>`;
+}
+
+function trendHtml(id) {
+  const m = S.byId[id];
+  if (!m) return missingHtml(id, "figure");
+  const s = S.series[id];
+  const ready = s?.done && !s.error;
+  const cur = s?.months[S.month];
+  const now = !s?.done ? (S.failed ? "계산 못 함" : "계산 중…")
+    : s.error ? `계산 못 함 — ${s.error}`
+    : cur?.hidden ? `${S.month} · 표시 안 함 (최소 표본 미만)`
+    : `${S.month} · ${withUnit(cur?.value, m)} · ${deltaText(m, s)}`;
+  return `<figure class="trend" data-id="${esc(id)}">
+    <figcaption>
+      <div class="head"><b>${esc(m.name)}</b>${statusPill(m, s)}</div>
+      ${idButton(id)}
+      <span class="td">${esc(now)}</span>
+    </figcaption>
+    ${ready ? `<div class="plot" tabindex="0" aria-label="${esc(m.name)} 월별 값 — 왼쪽·오른쪽 화살표로 달을 옮깁니다">${trendSvg(m, s)}<div class="tip" role="status" hidden></div></div>
+    ${trendTable(m, s)}` : ""}
+  </figure>`;
+}
+
+// 호버 · 키보드: 세로선이 가장 가까운 달에 붙고, 그 달의 값을 보여 준다
+function bindTrend(fig) {
+  const m = S.byId[fig.dataset.id], s = S.series[fig.dataset.id];
+  const plot = fig.querySelector(".plot"), svg = plot?.querySelector("svg");
+  if (!svg) return;
+  const tip = plot.querySelector(".tip"), hair = svg.querySelector(".hair"), hdot = svg.querySelector(".hdot");
+  const lo = Number(svg.dataset.lo), hi = Number(svg.dataset.hi);
+  const y = v => TT + (1 - (v - lo) / (hi - lo)) * (TH - TT - TB);
+  const last = MONTHS.length - 1;
+  let at = MONTHS.indexOf(S.month);
+  const show = i => {
+    at = i;
+    const mo = MONTHS[i], c = s.months[mo], x = tx(i);
+    hair.setAttribute("x1", x); hair.setAttribute("x2", x); hair.style.visibility = "visible";
+    if (c?.value != null) { hdot.setAttribute("cx", x); hdot.setAttribute("cy", y(c.value)); hdot.style.visibility = "visible"; }
+    else hdot.style.visibility = "hidden";
+    const b = document.createElement("b"), meta = document.createElement("span");
+    b.textContent = c?.hidden ? "표시 안 함" : withUnit(c?.value, m);
+    meta.textContent = mo + (c?.hidden ? ` · 분모 ${c.den.toLocaleString("ko-KR")} — 최소 표본 미만`
+      : c?.den != null ? ` · ${c.num.toLocaleString("ko-KR")} ÷ ${c.den.toLocaleString("ko-KR")}` : "");
+    tip.replaceChildren(b, meta);
+    tip.hidden = false;
+    tip.style.left = `${(x / TW) * 100}%`;
+    // 가리키는 점을 덮지 않게 세로선 옆으로 비켜 띄운다 (왼쪽 절반은 오른쪽에, 오른쪽 절반은 왼쪽에)
+    tip.style.transform = i <= last / 2 ? "translateX(10px)" : "translateX(calc(-100% - 10px))";
+  };
+  const hide = () => { hair.style.visibility = "hidden"; hdot.style.visibility = "hidden"; tip.hidden = true; };
+  svg.addEventListener("pointermove", e => {
+    const r = svg.getBoundingClientRect();
+    const vx = ((e.clientX - r.left) / r.width) * TW;
+    show(Math.max(0, Math.min(last, Math.round(((vx - TL) / (TW - TL - TR)) * last))));
+  });
+  svg.addEventListener("pointerleave", () => { if (document.activeElement !== plot) hide(); });
+  plot.addEventListener("focus", () => show(MONTHS.indexOf(S.month)));
+  plot.addEventListener("blur", hide);
+  plot.addEventListener("keydown", e => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (step == null) return;
+    e.preventDefault();
+    show(Math.max(0, Math.min(last, at + step)));
+  });
+}
+
+function renderDashboard() {
+  const box = $("#dash");
+  if (S.dashError) { box.innerHTML = `<div class="alert"><b>대시보드 구성을 읽지 못했습니다</b><br>${esc(S.dashError)}</div>`; return; }
+  if (!S.dash) { box.innerHTML = `<p class="muted small">대시보드 구성(dashboard.json)을 읽는 중…</p>`; return; }
+  const open = new Set([...box.querySelectorAll(".trend details[open]")].map(d => d.closest(".trend").dataset.id));
+  const empty = k => `<p class="muted small">dashboard.json의 «${k}»에 지표 id가 없습니다.</p>`;
+  box.innerHTML = `
+    <h2 class="dh">기준월 <span>${esc(S.month)}</span></h2>
+    <div class="tiles">${S.dash.top.map(tileHtml).join("") || empty("top")}</div>
+    <h2 class="dh">월별 추이 <span>${MONTHS[0]} ~ ${MONTHS[MONTHS.length - 1]} · 가로축은 월, 점은 기준월</span></h2>
+    <div class="trends">${S.dash.trend.map(trendHtml).join("") || empty("trend")}</div>
+    <p class="small muted dfoot">칸 배치는 <code>dashboard.json</code>에서, 숫자는 지표 카드와 같은 정의서 계산에서 옵니다. 지표 id를 누르면 그 정의서 카드가 열립니다.</p>`;
+  box.querySelectorAll(".trend").forEach(f => {
+    if (open.has(f.dataset.id)) { const d = f.querySelector("details"); if (d) d.open = true; }
+    bindTrend(f);
+  });
+}
+
 // ── 시작 ─────────────────────────────────────────────
-document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
-  document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", String(x === b)));
-  $("#tab-cards").hidden = b.dataset.tab !== "cards";
-  $("#tab-lineage").hidden = b.dataset.tab !== "lineage";
-}));
+function showTab(name) {
+  document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", String(x.dataset.tab === name)));
+  document.querySelectorAll('.panel[id^="tab-"]').forEach(p => { p.hidden = p.id !== `tab-${name}`; });
+}
+function gotoCard(id) {
+  showTab("cards");
+  const d = [...document.querySelectorAll(".mcard")].find(x => x.dataset.id === id);
+  if (!d) return;
+  d.open = true;
+  d.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+$("#dash").addEventListener("click", e => { const b = e.target.closest("[data-goto]"); if (b) gotoCard(b.dataset.goto); });
 $("#month").innerHTML = MONTHS.map(m => `<option value="${m}"${m === S.month ? " selected" : ""}>${m}</option>`).join("");
-$("#month").addEventListener("change", e => { S.month = e.target.value; renderCards(); });
+$("#month").addEventListener("change", e => { S.month = e.target.value; renderCards(); renderDashboard(); });
 
 (async () => {
   try {
     S.schema = await (await fetch("schema.json")).json();
     await loadMetrics();
+    await loadDashboard();
     renderCards();
+    renderDashboard();
     $("#engine").textContent = "데이터 엔진 준비 중…";
     await startEngine();
     let done = 0;
@@ -333,6 +559,7 @@ $("#month").addEventListener("change", e => { S.month = e.target.value; renderCa
       $("#engine").textContent = `계산 중 — ${m.name} (${++done}/${S.metrics.length})`;
       await seriesOf(m.id);
       renderCards();
+      renderDashboard();
     }
     renderLineage();
     $("#engine").textContent = `준비됨 · 지표 ${S.metrics.length}개 · 불러온 테이블 ${S.loaded.size}개`;
@@ -341,5 +568,7 @@ $("#month").addEventListener("change", e => { S.month = e.target.value; renderCa
   } catch (err) {
     $("#engine").textContent = `시작하지 못했습니다: ${err.message}`;
     document.body.dataset.ready = "error";
+    S.failed = true;
+    renderDashboard();
   }
 })();

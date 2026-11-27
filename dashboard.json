@@ -1,0 +1,4 @@
+{
+  "top": ["retained_customers", "revenue_per_customer", "monthly_revenue"],
+  "trend": ["new_customers", "support_csat", "active_customer_rate"]
+}

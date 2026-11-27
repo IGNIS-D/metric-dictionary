@@ -21,7 +21,7 @@ code { font-size: 12.5px; background: #eef0f4; padding: 1px 5px; border-radius: 
 select { font: inherit; font-size: 14px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
 .engine { margin: 0; font-size: 12.5px; color: var(--dim); }
 .engine.ready { color: var(--ok); }
-.tabs { display: flex; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px; margin: 16px 0 14px; max-width: 360px; }
+.tabs { display: flex; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px; margin: 16px 0 14px; max-width: 480px; }
 .tabs button { flex: 1; border: 0; background: transparent; padding: 9px 4px; border-radius: 8px; font: inherit; font-weight: 700; font-size: 14px; color: var(--dim); cursor: pointer; }
 .tabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
@@ -89,6 +89,50 @@ pre { background: #14171c; color: #e6e9ef; padding: 12px 14px; border-radius: 8p
 .lin .nd.dv .n1, .lin .nd.dv .n2 { fill: #fff; }
 .lin .nd.tb .n1 { font-family: Consolas, monospace; }
 .fineprint { margin-top: 18px; font-size: 12.5px; color: var(--dim); }
+
+/* ── 대시보드 ── */
+.dh { font-size: 15px; color: var(--ink); margin: 4px 0 10px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.dh span { font-size: 13px; font-weight: 600; color: var(--dim); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin-bottom: 24px; }
+.trends { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; }
+.tile, .trend { border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 14px 16px; min-width: 0; margin: 0; }
+.tile { display: flex; flex-direction: column; gap: 3px; }
+.tile .mid { align-self: flex-start; }
+.trend figcaption { display: grid; gap: 3px; margin-bottom: 8px; }
+.tile .head, .trend .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.tile .head b, .trend .head b { color: var(--ink); font-size: 15px; line-height: 1.4; }
+.mid { justify-self: start; font-family: Consolas, "SF Mono", monospace; font-size: 12px; color: var(--dim); background: #eef0f4; border: 0; border-radius: 4px; padding: 1px 6px; cursor: pointer; }
+.mid:hover { color: var(--accent); background: var(--accent-soft); }
+.mid:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tv { margin-top: 6px; font-size: 34px; font-weight: 800; color: var(--ink); letter-spacing: -0.8px; line-height: 1.15; overflow-wrap: anywhere; }
+.tv small { font-size: 15px; font-weight: 700; color: var(--dim); margin-left: 3px; letter-spacing: 0; }
+.tv.none { font-size: 17px; color: var(--dim); }
+.td { font-size: 13.5px; color: var(--body); font-weight: 600; }
+.ts { font-size: 12.5px; color: var(--dim); overflow-wrap: anywhere; }
+.tile .spark { margin-top: auto; padding-top: 8px; box-sizing: content-box; }
+.tile .spark polyline { stroke: #b8bfcc; }
+.tile .spark circle { fill: var(--c0); }
+.tile.missing { background: var(--warn-soft); border-color: transparent; color: #7a4a00; }
+.tile.missing b { color: #7a4a00; font-family: Consolas, monospace; }
+.plot { position: relative; border-radius: 6px; }
+.plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tchart { display: block; width: 100%; height: auto; touch-action: pan-y; }
+.tchart .g { stroke: var(--line); stroke-width: 1; }
+.tchart .t { fill: var(--dim); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.tchart .t.now { fill: var(--ink); font-weight: 800; }
+.tchart .ln { fill: none; stroke: var(--c0); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.tchart .cur-dot, .tchart .hdot { fill: var(--c0); stroke: #fff; stroke-width: 2; }
+.tchart .hair { stroke: #b8bfcc; stroke-width: 1; }
+.tip { position: absolute; top: -6px; z-index: 2; pointer-events: none; display: grid; gap: 1px; background: var(--ink); color: #e6e9ef; border-radius: 6px; padding: 5px 9px; font-size: 12px; line-height: 1.35; white-space: nowrap; box-shadow: 0 2px 8px rgba(20, 23, 28, .18); }
+.tip[hidden] { display: none; }
+.tip b { color: #fff; font-size: 14px; }
+details.tbl { margin-top: 6px; }
+details.tbl > summary { cursor: pointer; font-size: 12.5px; font-weight: 700; color: var(--accent); }
+.tbl table { font-size: 13px; margin-top: 4px; }
+.tbl th, .tbl td { padding: 4px 8px; }
+.tbl .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tbl tr.now td { background: var(--accent-soft); color: var(--ink); font-weight: 700; }
+.dfoot { margin: 16px 0 0; }
 
 @media (max-width: 720px) {
   .mcard > summary { grid-template-columns: minmax(0, 1fr) auto; }
